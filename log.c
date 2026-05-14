@@ -107,6 +107,7 @@ struct logheader {
   uint cksum[LOGSIZE];  // CRC32 checksum of each log block's modified slice
   int  offset[LOGSIZE]; // byte offset within the block where modification starts
   int  len[LOGSIZE];    // number of bytes modified (0 < len <= BSIZE)
+  uint hcksum;          // ENHANCEMENT: CRC32 of the header itself (Reliability)
 };
 
 // Compile-time safety: logheader MUST fit in a single disk block.
@@ -217,12 +218,26 @@ read_head(void)
   struct buf *buf = bread(log.dev, log.start);
   struct logheader *lh = (struct logheader *)(buf->data);
   int i;
-  log.lh.n = lh->n;
-  for (i = 0; i < log.lh.n; i++) {
-    log.lh.block[i]  = lh->block[i];
-    log.lh.cksum[i]  = lh->cksum[i];
-    log.lh.offset[i] = lh->offset[i];
-    log.lh.len[i]    = lh->len[i];
+  
+  // --- ENHANCEMENT: Verify Header Integrity ---
+  uint expected = lh->hcksum;
+  lh->hcksum = 0; // zero out to compute CRC over remaining fields
+  uint computed = crc32((uchar*)lh, sizeof(struct logheader));
+  lh->hcksum = expected; // restore
+
+  if (lh->n > 0 && computed != expected) {
+    cprintf("journal: FATAL — LOG HEADER CORRUPTED (expected 0x%x, got 0x%x)\n",
+            expected, computed);
+    cprintf("journal: aborting recovery to prevent filesystem destruction\n");
+    log.lh.n = 0; // treat as empty to be safe
+  } else {
+    log.lh.n = lh->n;
+    for (i = 0; i < log.lh.n; i++) {
+      log.lh.block[i]  = lh->block[i];
+      log.lh.cksum[i]  = lh->cksum[i];
+      log.lh.offset[i] = lh->offset[i];
+      log.lh.len[i]    = lh->len[i];
+    }
   }
   brelse(buf);
 }
@@ -245,6 +260,11 @@ write_head(void)
     hb->offset[i] = log.lh.offset[i];
     hb->len[i]    = log.lh.len[i];
   }
+
+  // --- ENHANCEMENT: Compute Header CRC32 ---
+  hb->hcksum = 0; 
+  hb->hcksum = crc32((uchar*)hb, sizeof(struct logheader));
+
   bwrite(buf);
   brelse(buf);
 }
