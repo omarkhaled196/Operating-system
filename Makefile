@@ -184,7 +184,7 @@ UPROGS=\
 	_usertests\
 	_wc\
 	_zombie\
-	_cowtest\
+	_cowtest
 
 fs.img: mkfs README.xv6 $(UPROGS)
 	./mkfs fs.img README.xv6 $(UPROGS)
